@@ -1,0 +1,7 @@
+# Beispiel Domain-Liste
+# Eine Domain pro Zeile, Kommentare beginnen mit #
+
+ldk.net
+edge.gefuehltesicherheit.de
+ddddomain.de
+
