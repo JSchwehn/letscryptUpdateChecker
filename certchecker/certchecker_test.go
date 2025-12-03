@@ -210,3 +210,54 @@ func abs(x int) int {
 	return x
 }
 
+func TestExpandDomainsWithSubdomains(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    []string
+		expected int // Minimum expected domains (should be at least input + common subdomains)
+	}{
+		{
+			name:     "single domain",
+			input:    []string{"example.com"},
+			expected: 20, // 1 original + common subdomains
+		},
+		{
+			name:     "multiple domains",
+			input:    []string{"example.com", "test.de"},
+			expected: 40, // 2 original + common subdomains for each
+		},
+		{
+			name:     "domain with www",
+			input:    []string{"www.example.com"},
+			expected: 20, // Should still add subdomains for base domain
+		},
+		{
+			name:     "empty input",
+			input:    []string{},
+			expected: 0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := ExpandDomainsWithSubdomains(tt.input)
+			if len(result) < tt.expected {
+				t.Errorf("expected at least %d domains, got %d", tt.expected, len(result))
+			}
+			// Check that original domains are included
+			for _, inputDomain := range tt.input {
+				found := false
+				for _, resultDomain := range result {
+					if resultDomain == inputDomain {
+						found = true
+						break
+					}
+				}
+				if !found {
+					t.Errorf("expected domain %s to be in result", inputDomain)
+				}
+			}
+		})
+	}
+}
+

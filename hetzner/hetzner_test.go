@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -273,3 +274,147 @@ func TestParseZonesResponse(t *testing.T) {
 	}
 }
 
+
+func TestGetRecords(t *testing.T) {
+	tests := []struct {
+		name         string
+		zoneID       string
+		responseBody string
+		statusCode   int
+		expectedRecs int
+		expectError  bool
+	}{
+		{
+			name:   "successful response",
+			zoneID: "test-zone-id",
+			responseBody: `{
+				"records": [
+					{"id": "1", "type": "A", "name": "www", "value": "1.2.3.4", "zone_id": "test-zone-id", "ttl": 3600},
+					{"id": "2", "type": "A", "name": "api", "value": "1.2.3.5", "zone_id": "test-zone-id", "ttl": 3600},
+					{"id": "3", "type": "A", "name": "@", "value": "1.2.3.6", "zone_id": "test-zone-id", "ttl": 3600}
+				]
+			}`,
+			statusCode:   http.StatusOK,
+			expectedRecs: 3,
+			expectError:  false,
+		},
+		{
+			name:         "empty records",
+			zoneID:       "test-zone-id",
+			responseBody: `{"records": []}`,
+			statusCode:   http.StatusOK,
+			expectedRecs: 0,
+			expectError:  false,
+		},
+		{
+			name:         "unauthorized",
+			zoneID:       "test-zone-id",
+			responseBody: `{"error": "Unauthorized"}`,
+			statusCode:   http.StatusUnauthorized,
+			expectError:  true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				authHeader := r.Header.Get("Auth-API-Token")
+				if authHeader != "test-token" {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.statusCode)
+				w.Write([]byte(tt.responseBody))
+			}))
+			defer server.Close()
+
+			client := NewHetznerClient("test-token")
+			client.APIURL = server.URL
+
+			records, err := client.GetRecords(tt.zoneID)
+
+			if tt.expectError {
+				if err == nil {
+					t.Errorf("expected error but got none")
+				}
+				return
+			}
+
+			if err != nil {
+				t.Errorf("unexpected error: %v", err)
+				return
+			}
+
+			if len(records) != tt.expectedRecs {
+				t.Errorf("expected %d records, got %d", tt.expectedRecs, len(records))
+			}
+		})
+	}
+}
+
+func TestGetDomainsWithSubdomains(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authHeader := r.Header.Get("Auth-API-Token")
+		if authHeader != "test-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+
+		// Handle zones endpoint
+		if strings.HasSuffix(r.URL.Path, "/zones") || r.URL.Path == "/zones" {
+			w.Write([]byte(`{
+				"zones": [
+					{"id": "zone1", "name": "example.com", "ttl": 3600}
+				]
+			}`))
+			return
+		}
+
+		// Handle records endpoint
+		if strings.HasSuffix(r.URL.Path, "/records") || r.URL.Path == "/records" {
+			zoneID := r.URL.Query().Get("zone_id")
+			if zoneID == "zone1" {
+				w.Write([]byte(`{
+					"records": [
+						{"id": "1", "type": "A", "name": "www", "value": "1.2.3.4", "zone_id": "zone1", "ttl": 3600},
+						{"id": "2", "type": "A", "name": "api", "value": "1.2.3.5", "zone_id": "zone1", "ttl": 3600},
+						{"id": "3", "type": "A", "name": "@", "value": "1.2.3.6", "zone_id": "zone1", "ttl": 3600}
+					]
+				}`))
+				return
+			}
+		}
+
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	client := NewHetznerClient("test-token")
+	client.APIURL = server.URL + "/api/v1"
+
+	domains, err := client.GetDomainsWithSubdomains()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// Should include example.com, www.example.com, api.example.com
+	expected := map[string]bool{
+		"example.com":     true,
+		"www.example.com": true,
+		"api.example.com": true,
+	}
+
+	if len(domains) != len(expected) {
+		t.Errorf("expected %d domains, got %d: %v", len(expected), len(domains), domains)
+	}
+
+	for _, domain := range domains {
+		if !expected[domain] {
+			t.Errorf("unexpected domain: %s", domain)
+		}
+	}
+}
